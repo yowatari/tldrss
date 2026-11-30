@@ -2,7 +2,7 @@ import { buildDigestPrompt, systemPromptFor } from "./prompt";
 import type { DigestInput, Summarizer } from "./summarizer";
 
 /** Workers AI text-generation model used unless `AI_MODEL` overrides it. */
-export const DEFAULT_AI_MODEL = "@cf/qwen/qwen3.8-27b" satisfies keyof AiModels;
+export const DEFAULT_AI_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct" satisfies keyof AiModels;
 
 /** Bounds the answer, and with it the cost of one digest. */
 const MAX_TOKENS = 1024;

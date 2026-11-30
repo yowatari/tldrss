@@ -29,7 +29,7 @@ crons = ["50 23 * * *"]
 # Any HTTP(S) feed is accepted by default. Optionally set exact hostnames here
 # to restrict the service, or configure FEED_TOKEN as a secret.
 MAX_SUBSCRIPTIONS = "20"
-AI_MODEL = "@cf/qwen/qwen3.8-27b"
+AI_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct"
 # Entries per digest. Bounds the prompt, and with it the cost of one digest.
 MAX_ENTRIES = "30"
 # Publish a digest saying so on a day the feed published nothing. Off by
