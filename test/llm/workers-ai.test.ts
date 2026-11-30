@@ -59,28 +59,6 @@ describe("createWorkersAiSummarizer", () => {
     ]);
   });
 
-  it("reads an OpenAI-style chat completion", async () => {
-    const { ai } = stubAi({ choices: [{ message: { role: "assistant", content: "- summary\n" } }] });
-
-    await expect(createWorkersAiSummarizer({ ai }).summarize(input)).resolves.toBe("- summary");
-  });
-
-  it("turns off reasoning for a Qwen model so the answer fits the token budget", async () => {
-    const { ai, run } = stubAi({ response: "ok" });
-
-    await createWorkersAiSummarizer({ ai, model: "@cf/qwen/qwen3.8-27b" }).summarize(input);
-
-    expect(run.mock.calls[0][1].chat_template_kwargs).toEqual({ enable_thinking: false });
-  });
-
-  it("sends no reasoning switch to a model that has none", async () => {
-    const { ai, run } = stubAi({ response: "ok" });
-
-    await createWorkersAiSummarizer({ ai, model: "@cf/meta/llama-3.1-8b-instruct-fp8" }).summarize(input);
-
-    expect(run.mock.calls[0][1]).not.toHaveProperty("chat_template_kwargs");
-  });
-
   it("honours the configured model", async () => {
     const { ai, run } = stubAi({ response: "ok" });
 
@@ -123,7 +101,7 @@ describe("createWorkersAiSummarizer", () => {
   });
 
   it("rejects a response with no usable text", async () => {
-    const { ai } = stubAi({ response: "   " }, { choices: [{ message: { content: null } }] });
+    const { ai } = stubAi({ response: "   " }, { response: "" });
 
     await expect(createWorkersAiSummarizer({ ai }).summarize(input)).rejects.toThrow(
       /Workers AI/,

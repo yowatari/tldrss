@@ -47,19 +47,10 @@ export const MIN_RETRY_MS = 5_000;
 /** Time reserved for the page and XML KV writes after model inference. */
 export const STORAGE_BUDGET_MS = 2_000;
 
-/**
- * Older Workers AI models answer `{ response }`; chat-completions models such
- * as Qwen3.8 answer OpenAI-style `{ choices: [{ message: { content } }] }`.
- */
 function extractResponseText(result: unknown): string {
-  if (typeof result === "object" && result !== null) {
-    const { response, choices } = result as { response?: unknown; choices?: unknown };
-    const content = Array.isArray(choices)
-      ? (choices[0] as { message?: { content?: unknown } } | undefined)?.message?.content
-      : undefined;
-    for (const text of [response, content]) {
-      if (typeof text === "string" && text.trim() !== "") return text.trim();
-    }
+  if (typeof result === "object" && result !== null && "response" in result) {
+    const { response } = result as { response?: unknown };
+    if (typeof response === "string" && response.trim() !== "") return response.trim();
   }
 
   // The response can contain model output and arbitrary feed data. Never put
@@ -100,9 +91,6 @@ export function createWorkersAiSummarizer(params: { ai: Ai; model?: string }): S
           { role: "user", content: buildDigestPrompt(input) },
         ],
         max_tokens: MAX_TOKENS,
-        // Qwen reasons by default, which would spend the token budget and the
-        // timeout on thinking. Other models may reject the unknown option.
-        ...(model.startsWith("@cf/qwen/") && { chat_template_kwargs: { enable_thinking: false } }),
       }),
       timeoutMs,
     );
