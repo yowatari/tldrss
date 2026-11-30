@@ -80,7 +80,7 @@ A cron trigger runs at 08:50 JST (`50 23 * * *` in UTC, the schedule Cloudflare 
 | --- | --- | --- |
 | `DIGEST_CACHE` | KV namespace | Caches the generated digest for 48 hours |
 | `AI` | Workers AI | Runs the summarization model |
-| `AI_MODEL` | var | Model id (default: `@cf/meta/llama-4-scout-17b-16e-instruct`) |
+| `AI_MODEL` | var | Model id (default: `@cf/qwen/qwen3.8-27b`) |
 | `MAX_ENTRIES` | var | Entries per digest (default: 30, capped at 100) |
 | `POST_NO_UPDATES` | var | Publish an item on a day with no new entries (default: off; `true` or `1` turns it on) |
 | `DESCRIPTION_MAX_CHARS` | var | Characters of html in the item's `<description>`, tags included (default: 450, at least 100). Slack cuts the body at about 520 |

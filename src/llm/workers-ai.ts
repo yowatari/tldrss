@@ -2,7 +2,7 @@ import { buildDigestPrompt, systemPromptFor } from "./prompt";
 import type { DigestInput, Summarizer } from "./summarizer";
 
 /** Workers AI text-generation model used unless `AI_MODEL` overrides it. */
-export const DEFAULT_AI_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct" satisfies keyof AiModels;
+export const DEFAULT_AI_MODEL = "@cf/qwen/qwen3.8-27b" satisfies keyof AiModels;
 
 /** Bounds the answer, and with it the cost of one digest. */
 const MAX_TOKENS = 1024;
@@ -44,10 +44,19 @@ export const AI_TIMEOUT_MS = AI_ATTEMPT_BUDGET_MS / MAX_ATTEMPTS;
 /** Time reserved for the page and XML KV writes after model inference. */
 export const STORAGE_BUDGET_MS = 2_000;
 
+/**
+ * Older Workers AI models answer `{ response }`; chat-completions models such
+ * as Qwen3.8 answer OpenAI-style `{ choices: [{ message: { content } }] }`.
+ */
 function extractResponseText(result: unknown): string {
-  if (typeof result === "object" && result !== null && "response" in result) {
-    const { response } = result as { response?: unknown };
-    if (typeof response === "string" && response.trim() !== "") return response.trim();
+  if (typeof result === "object" && result !== null) {
+    const { response, choices } = result as { response?: unknown; choices?: unknown };
+    const content = Array.isArray(choices)
+      ? (choices[0] as { message?: { content?: unknown } } | undefined)?.message?.content
+      : undefined;
+    for (const text of [response, content]) {
+      if (typeof text === "string" && text.trim() !== "") return text.trim();
+    }
   }
 
   // The response can contain model output and arbitrary feed data. Never put
@@ -88,6 +97,9 @@ export function createWorkersAiSummarizer(params: { ai: Ai; model?: string }): S
           { role: "user", content: buildDigestPrompt(input) },
         ],
         max_tokens: MAX_TOKENS,
+        // Qwen reasons by default, which would spend the token budget and the
+        // timeout on thinking. Other models may reject the unknown option.
+        ...(model.startsWith("@cf/qwen/") && { chat_template_kwargs: { enable_thinking: false } }),
       }),
       timeoutMs,
     );
