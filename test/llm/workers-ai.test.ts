@@ -3,7 +3,7 @@ import { buildDigestPrompt, systemPromptFor } from "../../src/llm/prompt";
 import type { DigestInput } from "../../src/llm/summarizer";
 import {
   AI_ATTEMPT_BUDGET_MS,
-  AI_TIMEOUT_MS,
+  MIN_RETRY_MS,
   STORAGE_BUDGET_MS,
   DEFAULT_AI_MODEL,
   createWorkersAiSummarizer,
@@ -38,8 +38,8 @@ describe("attempt budget", () => {
     expect(AI_ATTEMPT_BUDGET_MS).toBeLessThanOrEqual(20_000);
   });
 
-  it("never lets one attempt outlast the budget they share", () => {
-    expect(AI_TIMEOUT_MS).toBeLessThanOrEqual(AI_ATTEMPT_BUDGET_MS);
+  it("leaves a retry less time than the budget it follows", () => {
+    expect(MIN_RETRY_MS).toBeLessThan(AI_ATTEMPT_BUDGET_MS);
   });
 });
 
@@ -119,32 +119,78 @@ describe("createWorkersAiSummarizer", () => {
     );
   });
 
-  it("gives up on a model that never answers", async () => {
+  it("gives up on a model that never answers, without retrying the timeout", async () => {
     vi.useFakeTimers();
     const run = vi.fn().mockReturnValue(new Promise(() => {}));
     const ai = { run } as unknown as Ai;
 
     const summarizing = createWorkersAiSummarizer({ ai }).summarize(input);
     const assertion = expect(summarizing).rejects.toThrow(/timed out/);
-    // Both attempts have to time out before the summarizer gives up.
     await vi.advanceTimersByTimeAsync(AI_ATTEMPT_BUDGET_MS + 1);
 
     await assertion;
+    // A timeout spent the budget: there is nothing left to retry with.
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  // A slow answer used to be cut at half the budget and asked again, so an
+  // answer taking 12 seconds never arrived although 20 were available.
+  it("gives a slow answer the whole budget", async () => {
+    vi.useFakeTimers();
+    const run = vi.fn().mockImplementation(
+      () => new Promise((resolve) => setTimeout(() => resolve({ response: "slow but fine" }), 15_000)),
+    );
+
+    const summarizing = createWorkersAiSummarizer({ ai: { run } as unknown as Ai }).summarize(input);
+    await vi.advanceTimersByTimeAsync(15_001);
+
+    await expect(summarizing).resolves.toBe("slow but fine");
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries a fast failure with the time left", async () => {
+    vi.useFakeTimers();
+    const run = vi.fn()
+      .mockImplementationOnce(() => new Promise((_, reject) => setTimeout(() => reject(new Error("503")), 1_000)))
+      .mockImplementationOnce(
+        () => new Promise((resolve) => setTimeout(() => resolve({ response: "second try" }), 15_000)),
+      );
+
+    const summarizing = createWorkersAiSummarizer({ ai: { run } as unknown as Ai }).summarize(input);
+    await vi.advanceTimersByTimeAsync(16_001);
+
+    await expect(summarizing).resolves.toBe("second try");
     expect(run).toHaveBeenCalledTimes(2);
   });
 
-  it("reserves storage time and divides a shared deadline across retries", async () => {
+  it("does not retry once too little time is left for an answer", async () => {
+    vi.useFakeTimers();
+    const run = vi.fn().mockImplementation(
+      () => new Promise((_, reject) => setTimeout(() => reject(new Error("503")), AI_ATTEMPT_BUDGET_MS - MIN_RETRY_MS + 1)),
+    );
+
+    const summarizing = createWorkersAiSummarizer({ ai: { run } as unknown as Ai }).summarize(input);
+    const assertion = expect(summarizing).rejects.toThrow("Workers AI provider");
+    await vi.advanceTimersByTimeAsync(AI_ATTEMPT_BUDGET_MS);
+
+    await assertion;
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("reserves storage time out of a shared deadline", async () => {
     vi.useFakeTimers();
     const run = vi.fn().mockReturnValue(new Promise(() => {}));
     const summarizing = createWorkersAiSummarizer({ ai: { run } as unknown as Ai }).summarize(input, {
       deadlineAt: Date.now() + 6_000,
     });
-    const assertion = expect(summarizing).rejects.toThrow(/timed out/);
+    let settled = false;
+    const assertion = expect(summarizing.finally(() => { settled = true; })).rejects.toThrow(/timed out/);
 
-    await vi.advanceTimersByTimeAsync(2_001);
-    expect(run).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(2_001);
+    await vi.advanceTimersByTimeAsync(3_999);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(2);
     await assertion;
+    expect(run).toHaveBeenCalledTimes(1);
     expect(STORAGE_BUDGET_MS).toBe(2_000);
   });
 

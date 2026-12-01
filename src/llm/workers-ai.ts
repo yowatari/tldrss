@@ -27,19 +27,22 @@ export class WorkersAiError extends Error {
 }
 
 /**
- * What all attempts together may take. Generation runs in `ctx.waitUntil`,
- * which Cloudflare extends for at most 30 seconds after the response, and the
- * feed fetch and the KV writes come out of the same 30 seconds. A budget of 20
- * leaves room for those: an isolate torn down mid-generation would take the
+ * What all attempts together may take, and so what the first one may take on
+ * its own: a slow answer is not helped by asking again, only by waiting for
+ * it. A retry gets whatever time a fast failure left.
+ *
+ * Generation runs in `ctx.waitUntil`, which Cloudflare extends for at most 30
+ * seconds after the response, and the feed fetch and the KV writes come out of
+ * the same 30 seconds. A budget of 20 leaves room for those: an isolate torn down mid-generation would take the
  * fallback digest with it, so nothing would be cached at all.
  */
 export const AI_ATTEMPT_BUDGET_MS = 20_000;
 
 /**
- * How long one attempt may take. Nothing else would ever cut a stalled call
- * short — no response is waiting on it.
+ * The least time worth starting a retry with. Less than this and the retry
+ * would only time out, so the first failure is reported instead.
  */
-export const AI_TIMEOUT_MS = AI_ATTEMPT_BUDGET_MS / MAX_ATTEMPTS;
+export const MIN_RETRY_MS = 5_000;
 
 /** Time reserved for the page and XML KV writes after model inference. */
 export const STORAGE_BUDGET_MS = 2_000;
@@ -97,18 +100,21 @@ export function createWorkersAiSummarizer(params: { ai: Ai; model?: string }): S
 
   return {
     async summarize(input: DigestInput, options = {}): Promise<string> {
-      let lastError: unknown = new Error("Workers AI was never called");
+      const deadline = options.deadlineAt === undefined
+        ? Date.now() + AI_ATTEMPT_BUDGET_MS
+        : Math.min(Date.now() + AI_ATTEMPT_BUDGET_MS, options.deadlineAt - STORAGE_BUDGET_MS);
+      let lastError: WorkersAiError = new WorkersAiError("deadline");
 
       for (let tries = 0; tries < MAX_ATTEMPTS; tries++) {
+        const remaining = deadline - Date.now();
+        if (remaining < (tries === 0 ? 1 : MIN_RETRY_MS)) break;
+
         try {
-          const remaining = options.deadlineAt === undefined
-            ? AI_TIMEOUT_MS * (MAX_ATTEMPTS - tries)
-            : options.deadlineAt - Date.now() - STORAGE_BUDGET_MS;
-          const timeoutMs = Math.floor(remaining / (MAX_ATTEMPTS - tries));
-          if (timeoutMs <= 0) throw new WorkersAiError("deadline");
-          return await attempt(input, Math.min(AI_TIMEOUT_MS, timeoutMs));
+          return await attempt(input, remaining);
         } catch (error) {
           lastError = error instanceof WorkersAiError ? error : new WorkersAiError("provider");
+          // A timeout used up the budget; asking again cannot answer in time.
+          if (lastError.code === "timeout") break;
         }
       }
 
